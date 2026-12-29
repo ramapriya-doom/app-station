@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Bitrix\Core;
 
 use App\Bitrix\Contract\Repository\BitrixAppRepositoryInterface;
-use App\Bitrix\Dto\InstallPayloadDto;
+use App\Bitrix\Dto\Request\InstallPayloadDto;
 use App\Bitrix\Exception\BitrixApplicationNotFoundException;
 use App\Bitrix\Exception\BitrixAuthException;
 use App\Bitrix\Model\BitrixAppConnection;

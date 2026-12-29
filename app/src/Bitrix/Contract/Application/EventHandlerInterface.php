@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Bitrix\Contract\Application;
 
+use App\Bitrix\Dto\Request\EventPayloadDto;
 use App\Bitrix\Model\BitrixAppConnection;
 
 /**
@@ -15,16 +16,13 @@ interface EventHandlerInterface extends BitrixApplicationInterface
 {
     /**
      * Обрабатывает входящее событие или исходящий вебхук от портала Битрикс24.
-     *
      * Вызывается после успешной проверки подлинности запроса по `member_id` и `application_token`.
      *
-     * @param BitrixAppConnection  $connection Активное подключение портала Битрикс24
-     * @param string               $event      Символьный код события в верхнем регистре (например, 'ONCRMDEALADD')
-     * @param array<string, mixed> $data       Полезная нагрузка события из ключа `data` входящего запроса
+     * @param BitrixAppConnection $connection Активное подключение портала Битрикс24
+     * @param EventPayloadDto     $event      Символьный код события в верхнем регистре (например, 'ONCRMDEALADD')
      *
      * @return void
-     *
      * @throws \Throwable При ошибке обработки события
      */
-    public function handleEvent(BitrixAppConnection $connection, string $event, array $data): void;
+    public function handleEvent(BitrixAppConnection $connection, EventPayloadDto $event): void;
 }
