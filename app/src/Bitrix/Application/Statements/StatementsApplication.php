@@ -24,7 +24,7 @@ use Psr\Log\LoggerInterface;
 final readonly class StatementsApplication implements BitrixApplicationInterface, MainPageHandlerInterface, PlacementHandlerInterface
 {
     /** Код места встройки в меню профиля пользователя Битрикс24 */
-    private const string PLACEMENT_USER_PROFILE_MENU = 'USER_PROFILE_MENU';
+    private const PLACEMENT_USER_PROFILE_MENU = 'USER_PROFILE_MENU';
 
     /**
      * @param BitrixServiceBuilderFactory $sdkFactory   Фабрика инициализации клиента Bitrix24 PHP SDK
