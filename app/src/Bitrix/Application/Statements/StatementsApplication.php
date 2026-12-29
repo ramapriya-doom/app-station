@@ -8,10 +8,15 @@ use App\Bitrix\Contract\Application\BitrixApplicationInterface;
 use App\Bitrix\Contract\Application\MainPageHandlerInterface;
 use App\Bitrix\Contract\Application\PlacementHandlerInterface;
 use App\Bitrix\Core\BitrixServiceBuilderFactory;
+use App\Bitrix\Dto\Request\IframeRequestDto;
+use App\Bitrix\Dto\Response\TemplateViewDto;
 use App\Bitrix\Exception\BitrixAuthException;
 use App\Bitrix\Model\BitrixAppConnection;
+use App\Bitrix\Model\BitrixPlacement;
+use App\Bitrix\Model\BitrixScope;
 use Bitrix24\SDK\Services\ServiceBuilder;
 use Psr\Log\LoggerInterface;
+use Symfony\Contracts\Translation\TranslatorInterface;
 
 /**
  * Приложение «Заявления и справки по отпуску» для порталов Битрикс24.
@@ -23,16 +28,15 @@ use Psr\Log\LoggerInterface;
  */
 final readonly class StatementsApplication implements BitrixApplicationInterface, MainPageHandlerInterface, PlacementHandlerInterface
 {
-    /** Код места встройки в меню профиля пользователя Битрикс24 */
-    private const PLACEMENT_USER_PROFILE_MENU = 'USER_PROFILE_MENU';
-
     /**
      * @param BitrixServiceBuilderFactory $sdkFactory   Фабрика инициализации клиента Bitrix24 PHP SDK
+     * @param TranslatorInterface         $translator   Сервис локализации текстов приложения (домен statements)
      * @param LoggerInterface             $logger       PSR-3 логгер для фиксации действий и ошибок приложения
      * @param string                      $placementUrl Публичный HTTPS-адрес обработчика встройки (/api/v1/b24/statements/placement)
      */
     public function __construct(
         private BitrixServiceBuilderFactory $sdkFactory,
+        private TranslatorInterface $translator,
         private LoggerInterface $logger,
         private string $placementUrl,
     ) {
@@ -58,25 +62,36 @@ final readonly class StatementsApplication implements BitrixApplicationInterface
      *
      * @return void
      *
-     * @throws \Throwable При ошибке обращения к REST API Битрикс24 (например, нехватке скоупа placement)
+     * @throws \Throwable При ошибке обращения к REST API Битрикс24
      */
     public function onInstall(BitrixAppConnection $connection): void
     {
-        $b24 = $this->sdkFactory->create($connection, ['placement', 'user', 'disk', 'im', 'lists']);
+        $b24 = $this->sdkFactory->create($connection, [
+            BitrixScope::Placement->value,
+            BitrixScope::User->value,
+            BitrixScope::Disk->value,
+            BitrixScope::Im->value,
+            BitrixScope::Lists->value,
+        ]);
+
+        // Используем типизированный сервис встроек вместо сырого core->call()
+        $placementService = $b24->getPlacementScope()->placement();
 
         // Предварительно отвязываем старый обработчик для защиты от дублей при переустановке
-        $b24->core->call('placement.unbind', [
-            'PLACEMENT' => self::PLACEMENT_USER_PROFILE_MENU,
-            'HANDLER' => $this->placementUrl,
-        ]);
+        $placementService->unbind(
+            BitrixPlacement::UserProfileMenu->value,
+            $this->placementUrl,
+        );
 
         // Регистрируем пункт меню в профиле пользователя
-        $b24->core->call('placement.bind', [
-            'PLACEMENT' => self::PLACEMENT_USER_PROFILE_MENU,
-            'HANDLER' => $this->placementUrl,
-            'TITLE' => 'Заявления',
-            'DESCRIPTION' => 'Формирование заявлений и справок по отпуску',
-        ]);
+        $placementService->bind(
+            BitrixPlacement::UserProfileMenu->value,
+            $this->placementUrl,
+            [
+                'TITLE' => $this->translator->trans('placement.menu_title', [], 'statements'),
+                'DESCRIPTION' => $this->translator->trans('placement.menu_description', [], 'statements'),
+            ]
+        );
 
         $this->logger->info('StatementsApplication placement registered successfully.', [
             'domain' => $connection->getDomain(),
@@ -90,66 +105,57 @@ final readonly class StatementsApplication implements BitrixApplicationInterface
      *
      * Доступно только администраторам портала Битрикс24.
      *
-     * @param BitrixAppConnection  $connection  Подключение портала Битрикс24
-     * @param array<string, mixed> $queryParams Параметры GET-запроса
-     * @param array<string, mixed> $postParams  Параметры POST-запроса от iframe (AUTH_ID и др.)
+     * @param BitrixAppConnection $connection Подключение портала Битрикс24
+     * @param IframeRequestDto    $iframe     Нормализованные параметры входящего iframe-запроса
      *
-     * @return array{template: string, context: array<string, mixed>} Имя Twig-шаблона и данные для рендеринга
+     * @return TemplateViewDto DTO с именем шаблона и данными для рендеринга
      *
-     * @throws BitrixAuthException Если отсутствует токен сессии или пользователь не является администратором портала
+     * @throws BitrixAuthException Если пользователь не является администратором портала
+     * @throws \Throwable          При ошибке запроса к REST API Б24
      */
-    public function handleMainPage(BitrixAppConnection $connection, array $queryParams, array $postParams): array
+    public function handleMainPage(BitrixAppConnection $connection, IframeRequestDto $iframe): TemplateViewDto
     {
-        $userAccessToken = (string) ($postParams['AUTH_ID'] ?? '');
-        if ($userAccessToken === '') {
-            throw new BitrixAuthException('auth.invalid_token');
-        }
+        $userSdk = $this->createUserSdk($connection, $iframe->userAccessToken);
 
-        $userSdk = $this->createUserSdk($connection, $userAccessToken);
-        $isAdmin = (bool) ($userSdk->core->call('user.admin')->getResponseData()->getResult()[0] ?? false);
+        // Типизированная проверка прав администратора через MainScope
+        $isAdmin = $userSdk->getMainScope()->main()->isCurrentUserHasAdminRights()->isAdmin();
 
         if (!$isAdmin) {
             throw new BitrixAuthException('auth.access_denied');
         }
 
-        return [
-            'template' => 'bitrix/statements/settings.html.twig',
-            'context' => [
+        return new TemplateViewDto(
+            template: 'bitrix/statements/settings.html.twig',
+            context: [
                 'domain' => $connection->getDomain(),
                 'memberId' => $connection->getMemberId(),
             ],
-        ];
+        );
     }
 
     /**
      * Обрабатывает открытие слайдера приложения из меню профиля сотрудника.
      *
      * Проверяет, что текущий авторизованный пользователь открыл собственный профиль,
-     * сверяя ID пользователя из токена сессии (AUTH_ID) с ID карточки из PLACEMENT_OPTIONS.
+     * сверяя ID пользователя из токена сессии с ID карточки из PLACEMENT_OPTIONS.
      *
-     * @param BitrixAppConnection  $connection  Подключение портала Битрикс24
-     * @param array<string, mixed> $queryParams Параметры GET-запроса от iframe
-     * @param array<string, mixed> $postParams  Параметры POST-запроса от iframe (AUTH_ID, PLACEMENT_OPTIONS и др.)
+     * @param BitrixAppConnection $connection Подключение портала Битрикс24
+     * @param IframeRequestDto    $iframe     Нормализованные параметры входящего iframe-запроса
      *
-     * @return array{template: string, context: array<string, mixed>} Имя Twig-шаблона и контекст для рендеринга
+     * @return TemplateViewDto DTO с именем шаблона и контекстом для рендеринга
      *
-     * @throws BitrixAuthException Если отсутствует AUTH_ID или пользователь открыл чужой профиль
+     * @throws BitrixAuthException Если пользователь не найден или открыл чужой профиль
+     * @throws \Throwable          При ошибке запроса к REST API Б24
      */
-    public function handlePlacement(BitrixAppConnection $connection, array $queryParams, array $postParams): array
+    public function handlePlacement(BitrixAppConnection $connection, IframeRequestDto $iframe): TemplateViewDto
     {
-        $userAccessToken = (string) ($postParams['AUTH_ID'] ?? '');
-        if ($userAccessToken === '') {
-            throw new BitrixAuthException('auth.invalid_token');
-        }
+        $profileUserId = (int) ($iframe->placementOptions['ID'] ?? 0);
 
-        $placementOptionsRaw = (string) ($postParams['PLACEMENT_OPTIONS'] ?? '{}');
-        /** @var array<string, mixed> $placementOptions */
-        $placementOptions = json_decode($placementOptionsRaw, true) ?: [];
-        $profileUserId = (int) ($placementOptions['ID'] ?? 0);
+        $userSdk = $this->createUserSdk($connection, $iframe->userAccessToken);
 
-        $userSdk = $this->createUserSdk($connection, $userAccessToken);
-        $currentUser = $userSdk->core->call('user.current')->getResponseData()->getResult();
-        $currentUserId = (int) ($currentUser['ID'] ?? 0);
+        // Типизированное получение модели текущего пользователя через UserScope
+        $currentUser = $userSdk->getUserScope()->user()->current()->user();
+        $currentUserId = $currentUser->ID;
 
         if ($currentUserId <= 0) {
             throw new BitrixAuthException('auth.invalid_token');
@@ -165,14 +171,14 @@ final readonly class StatementsApplication implements BitrixApplicationInterface
             throw new BitrixAuthException('auth.only_own_profile');
         }
 
-        return [
-            'template' => 'bitrix/statements/index.html.twig',
-            'context' => [
+        return new TemplateViewDto(
+            template: 'bitrix/statements/index.html.twig',
+            context: [
                 'domain' => $connection->getDomain(),
                 'userId' => $currentUserId,
-                'userName' => trim(($currentUser['NAME'] ?? '') . ' ' . ($currentUser['LAST_NAME'] ?? '')),
+                'userName' => trim(($currentUser->NAME ?? '') . ' ' . ($currentUser->LAST_NAME ?? '')),
             ],
-        ];
+        );
     }
 
     /**
@@ -197,6 +203,6 @@ final readonly class StatementsApplication implements BitrixApplicationInterface
             expiresAt: new \DateTimeImmutable('+30 minutes'),
         );
 
-        return $this->sdkFactory->create($userConnection, ['user']);
+        return $this->sdkFactory->create($userConnection, [BitrixScope::User->value]);
     }
 }
