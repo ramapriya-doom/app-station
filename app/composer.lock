@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "1f521293ff2e173958be012c78eb5a54",
+    "content-hash": "74ba392f7c3e4c9538f512f37e1b3d10",
     "packages": [
         {
             "name": "bitrix24/b24phpsdk",
