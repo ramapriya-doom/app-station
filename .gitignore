@@ -1,0 +1,17 @@
+# Локальный корневой .env с портами и паролями.env
+.env
+/app/.env
+/app/vendor/
+
+# Локальные SSL-сертификаты (генерируются на каждой машине через mkcert / берутся с портала)
+docker/nginx/ssl/*.pem
+docker/nginx/ssl/*.crt
+docker/nginx/ssl/*.key
+docker/php/ssl/*.crt
+docker/php/ssl/*.pem
+
+
+
+# Настройки IDE
+.idea/
+.vscode/
