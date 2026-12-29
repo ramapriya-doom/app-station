@@ -5,7 +5,8 @@ declare(strict_types=1);
 namespace App\Controller\Api\V1\Bitrix;
 
 use App\Bitrix\Contract\Application\EventHandlerInterface;
-use App\Bitrix\Core\BitrixApplicationRegistry;
+use App\Bitrix\Dto\Response\ResponseStatus;
+use App\Bitrix\Dto\Response\StatusResponseDto;
 use App\Bitrix\Model\BitrixAppConnection;
 use App\Infrastructure\Http\Attribute\RequiresBitrixAuth;
 use App\Infrastructure\Http\BitrixRequestParser;
@@ -22,40 +23,29 @@ use Symfony\Component\Routing\Attribute\Route;
 final class EventController extends AbstractController
 {
     /**
-     * @param BitrixApplicationRegistry $registry      Реестр зарегистрированных приложений Битрикс24
-     * @param BitrixRequestParser       $requestParser Парсер входящих HTTP-запросов от портала
+     * @param BitrixRequestParser $requestParser Парсер входящих HTTP-запросов от портала
      */
     public function __construct(
-        private readonly BitrixApplicationRegistry $registry,
         private readonly BitrixRequestParser $requestParser,
     ) {
     }
 
     /**
-     * Передаёт данные события в обработчик приложения и возвращает подтверждение серверу Битрикс24.
+     * Передаёт данные события в обработчик приложения и возвращает JSON-подтверждение серверу Битрикс24.
      *
-     * @param string              $code       Уникальный символьный код приложения из маршрута
-     * @param BitrixAppConnection $connection Подтверждённое подключение портала
-     * @param Request             $request    Входящий POST-запрос с полезной нагрузкой события
+     * @param EventHandlerInterface $app        Экземпляр приложения (внедряется через ValueResolver)
+     * @param BitrixAppConnection   $connection Подтверждённое подключение портала
+     * @param Request               $request    Входящий POST-запрос с полезной нагрузкой события
      *
-     * @return JsonResponse JSON-подтверждение успешного приёма события
+     * @return JsonResponse Сериализованный JSON-ответ со статусом обработки
+     *
+     * @throws \Throwable При ошибке обработки события
      */
-    public function __invoke(string $code, BitrixAppConnection $connection, Request $request): JsonResponse
+    public function __invoke(EventHandlerInterface $app, BitrixAppConnection $connection, Request $request): JsonResponse
     {
-        $application = $this->registry->get($code);
+        $eventDto = $this->requestParser->parseEventDto($request);
+        $app->handleEvent($connection, $eventDto);
 
-        if (!$application instanceof EventHandlerInterface) {
-            throw $this->createNotFoundException(
-                sprintf('Application "%s" does not handle incoming events.', $code)
-            );
-        }
-
-        $payload = $this->requestParser->extractPayload($request);
-        $event = (string) ($payload['event'] ?? 'UNKNOWN');
-        $data = is_array($payload['data'] ?? null) ? $payload['data'] : [];
-
-        $application->handleEvent($connection, $event, $data);
-
-        return $this->json(['status' => 'ok']);
+        return $this->json(new StatusResponseDto(status: ResponseStatus::Ok));
     }
 }

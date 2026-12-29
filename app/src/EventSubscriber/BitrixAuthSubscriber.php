@@ -17,19 +17,19 @@ use Symfony\Component\HttpKernel\Event\ControllerEvent;
 use Symfony\Component\HttpKernel\KernelEvents;
 
 /**
- * Middleware для автоматической проверки авторизации входящих запросов от Битрикс24.
+ * Middleware и ValueResolver для автоматической проверки авторизации запросов от Битрикс24.
  *
  * Перехватывает вызов контроллеров с атрибутом #[RequiresBitrixAuth], валидирует
- * `member_id` и `application_token` (`APP_SID`), а также автоматически подставляет
+ * `member_id` и `application_token` (`APP_SID`), а также автоматически внедряет
  * подтверждённый объект BitrixAppConnection в аргументы контроллера.
  */
 final readonly class BitrixAuthSubscriber implements EventSubscriberInterface, ValueResolverInterface
 {
-    private const REQUEST_ATTR_CONNECTION = '_bitrix_connection';
+    private const string REQUEST_ATTR_CONNECTION = '_bitrix_connection';
 
     /**
      * @param BitrixAppManager    $appManager    Менеджер проверки токенов подключений порталов
-     * @param BitrixRequestParser $requestParser Парсер входящего тела и параметров запроса Б24
+     * @param BitrixRequestParser $requestParser Парсер входящих HTTP-запросов Б24 в строгие DTO
      */
     public function __construct(
         private BitrixAppManager $appManager,
@@ -38,9 +38,9 @@ final readonly class BitrixAuthSubscriber implements EventSubscriberInterface, V
     }
 
     /**
-     * Возвращает список событий ядра Symfony, на которые подписан middleware.
+     * Возвращает карту событий ядра Symfony, на которые подписан слушатель.
      *
-     * @return array<string, string> Карта событий и методов-обработчиков
+     * @return array<string, string>
      */
     public static function getSubscribedEvents(): array
     {
@@ -52,11 +52,11 @@ final readonly class BitrixAuthSubscriber implements EventSubscriberInterface, V
     /**
      * Выполняет проверку подлинности запроса до запуска контроллера.
      *
-     * @param ControllerEvent $event Событие определения вызываемого контроллера
+     * @param ControllerEvent $event Событие выбора контроллера
      *
      * @return void
      *
-     * @throws BitrixAuthException Если токен или идентификатор портала отсутствуют или неверны
+     * @throws BitrixAuthException Если токен авторизации или member_id отсутствуют или неверны
      */
     public function onKernelController(ControllerEvent $event): void
     {
@@ -66,13 +66,14 @@ final readonly class BitrixAuthSubscriber implements EventSubscriberInterface, V
 
         $request = $event->getRequest();
         $code = (string) $request->attributes->get('code', '');
-        $payload = $this->requestParser->extractPayload($request);
+        $credentials = $this->requestParser->parseAuthCredentials($request);
 
-        // В placement-запросах Б24 шлёт member_id/APP_SID в корень POST/GET, а в событиях — внутри auth[...]
-        $memberId = (string) ($payload['auth']['member_id'] ?? $payload['member_id'] ?? $request->query->get('member_id', ''));
-        $token = (string) ($payload['auth']['application_token'] ?? $payload['APP_SID'] ?? $request->query->get('APP_SID', ''));
+        $connection = $this->appManager->getAuthorizedConnection(
+            $code,
+            $credentials->memberId,
+            $credentials->applicationToken
+        );
 
-        $connection = $this->appManager->getAuthorizedConnection($code, $memberId, $token);
         $request->attributes->set(self::REQUEST_ATTR_CONNECTION, $connection);
     }
 
@@ -82,7 +83,7 @@ final readonly class BitrixAuthSubscriber implements EventSubscriberInterface, V
      * @param Request          $request  Текущий HTTP-запрос
      * @param ArgumentMetadata $argument Метаданные аргумента метода контроллера
      *
-     * @return iterable<BitrixAppConnection> Экземпляр подключения, если аргумент имеет тип BitrixAppConnection
+     * @return iterable<BitrixAppConnection> Экземпляр подключения портала
      */
     public function resolve(Request $request, ArgumentMetadata $argument): iterable
     {

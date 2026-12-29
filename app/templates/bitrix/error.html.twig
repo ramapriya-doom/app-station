@@ -17,7 +17,7 @@
         }
         /* Запасной блок, если страница открыта вне фрейма Б24 или showAlert вернул error */
         .fallback-alert {
-            display: none;
+            display: block; /* Видим по умолчанию, если BX24.init не сработает вне фрейма */
             max-width: 480px;
             width: 100%;
             background: #fff;
@@ -52,35 +52,28 @@
         const message = '{{ message|e('js') }}';
         const fallbackEl = document.getElementById('fallback-alert');
 
-        const showFallback = function () {
-            fallbackEl.style.display = 'block';
-        };
-
         if (typeof BX24 === 'undefined') {
-            showFallback();
             return;
         }
 
-        BX24.init(function () {
-            BX24.placement.call(
-                'showAlert',
-                {
-                    title: title,
-                    message: message
-                },
-                function (answer) {
-                    if (answer.result === 'error') {
-                        showFallback();
-                        BX24.fitWindow();
-                        return;
+        try {
+            BX24.init(function () {
+                BX24.placement.call(
+                    'showAlert',
+                    { title: title, message: message },
+                    function (answer) {
+                        if (answer.result === 'show') {
+                            fallbackEl.style.display = 'none';
+                        }
+                        if (answer.result === 'ok' || answer.result === 'close') {
+                            BX24.closeApplication();
+                        }
                     }
-
-                    if (answer.result === 'ok' || answer.result === 'close') {
-                        BX24.closeApplication();
-                    }
-                }
-            );
-        });
+                );
+            });
+        } catch (e) {
+            // Вне фрейма Б24 оставляем видимым fallbackEl
+        }
     });
 </script>
 </body>
